@@ -1,21 +1,13 @@
 #!/usr/bin/env bash
-# Satucord desktop installer for Linux (runs the Windows app through wine).
+# Satucord for Linux: native app (WebKitGTK webview, no wine, no Electron).
 #   curl -fsSL https://satucord.satu.zip/installer | bash
 # Uninstall:  curl -fsSL https://satucord.satu.zip/installer | bash -s -- --uninstall
-# Other server: SATUCORD_HOST=your.host  (env var, before bash)
-#
-# Everything lives in its own wine prefix under ~/.local/share/satucord, so it never touches
-# your other wine stuff. Needs: wine (64-bit or WoW64), curl, tar, sha256sum.
+# Other server: SATUCORD_HOST=your.host (env var, before bash) - it's baked into the launcher.
 set -euo pipefail
 
 HOST="${SATUCORD_HOST:-satucord.meowed.fyi}"
-VERSION="1.0.9002"
-SHA256="${SATUCORD_SHA256:-bc18832b15224491053157acb26f9aa3b2ac0e7af1f0a9a370aa767f6c5196f4}"
-PKG_URL="https://$HOST/install/satucord-host-$VERSION-win.tar.gz"
-ICON_URL="https://$HOST/install/satucord.png"
-
-DATA="${XDG_DATA_HOME:-$HOME/.local/share}/satucord"
-PREFIX="$DATA/prefix"
+SRC="https://$HOST/install"
+APP="${XDG_DATA_HOME:-$HOME/.local/share}/satucord"
 BIN="$HOME/.local/bin"
 DESKTOP="${XDG_DATA_HOME:-$HOME/.local/share}/applications/satucord.desktop"
 
@@ -23,61 +15,55 @@ say() { printf '\033[1;35m::\033[0m %s\n' "$*"; }
 die() { printf '\033[1;31merror:\033[0m %s\n' "$*" >&2; exit 1; }
 
 if [ "${1:-}" = "--uninstall" ]; then
-    pkill -f "$PREFIX" 2>/dev/null || true
-    rm -rf "$DATA" "$BIN/satucord" "$DESKTOP"
-    say "Satucord removed."
+    rm -rf "$APP" "$BIN/satucord" "$DESKTOP"
+    say "Satucord removed. Your login/cache are in ~/.local/share/satucord-webview and ~/.cache/satucord-webview (delete them to wipe)."
     exit 0
 fi
 
-command -v wine >/dev/null || die "wine isn't installed. Install it first, e.g.
-  Debian/Ubuntu: sudo apt install wine          Fedora: sudo dnf install wine
-  Arch:          sudo pacman -S wine            NixOS:  nix profile install nixpkgs#wineWowPackages.stable"
-for c in curl tar sha256sum; do command -v "$c" >/dev/null || die "$c is missing"; done
+command -v python3 >/dev/null || die "python3 is missing"
+command -v curl >/dev/null || die "curl is missing"
 
-say "Satucord installer -> server: $HOST"
-mkdir -p "$DATA" "$BIN" "$(dirname "$DESKTOP")"
-tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
-
-say "Downloading app (~70 MB)..."
-curl -fL --progress-bar -o "$tmp/pkg.tar.gz" "$PKG_URL"
-echo "$SHA256  $tmp/pkg.tar.gz" | sha256sum -c --quiet - || die "checksum mismatch, not installing"
-curl -fsSL -o "$DATA/satucord.png" "$ICON_URL" || true
-
-say "Setting up wine prefix (first time takes a minute)..."
-export WINEPREFIX="$PREFIX" WINEDEBUG=-all WINEDLLOVERRIDES="mscoree,mshtml="
-wineboot -i >/dev/null 2>&1 || wine wineboot -i >/dev/null 2>&1 || true
-wineserver -w 2>/dev/null || true
-
-WUSER="$(wine cmd /c 'echo %USERNAME%' 2>/dev/null | tr -d '\r')"
-[ -n "$WUSER" ] || WUSER="$USER"
-UHOME="$PREFIX/drive_c/users/$WUSER"
-ROOT="$UHOME/AppData/Local/Satucord"
-CONF="$UHOME/AppData/Roaming/discordsatucord"
-
-pkill -f "$ROOT" 2>/dev/null || true
-rm -rf "$ROOT/app-$VERSION" "$ROOT/installer.db"
-mkdir -p "$ROOT" "$CONF"
-tar -xzf "$tmp/pkg.tar.gz" -C "$ROOT"
-
-# point the app at the server (keeps any other settings already there)
-python3 - "$CONF/settings.json" "$HOST" <<'PY' 2>/dev/null || printf '{\n  "WEBAPP_ENDPOINT": "https://%s",\n  "NEW_UPDATE_ENDPOINT": "https://%s/updates/",\n  "SKIP_HOST_UPDATE": true,\n  "BACKGROUND_COLOR": "#202225"\n}\n' "$HOST" "$HOST" > "$CONF/settings.json"
-import json, os, sys
-p, h = sys.argv[1], sys.argv[2]
-s = {}
-if os.path.exists(p):
-    try: s = json.load(open(p))
-    except Exception: s = {}
-s.update({"WEBAPP_ENDPOINT": f"https://{h}", "NEW_UPDATE_ENDPOINT": f"https://{h}/updates/", "SKIP_HOST_UPDATE": True})
-s.setdefault("BACKGROUND_COLOR", "#202225")
-json.dump(s, open(p, "w"), indent=2)
+have_webkit() {
+    python3 - <<'PY' 2>/dev/null
+import gi
+gi.require_version("Gtk", "3.0")
+for v in ("4.1", "4.0"):
+    try:
+        gi.require_version("WebKit2", v); break
+    except ValueError: pass
+else: raise SystemExit(1)
+from gi.repository import Gtk, WebKit2
 PY
+}
+
+if ! have_webkit; then
+    if   command -v apt-get >/dev/null; then pkgs="python3-gi gir1.2-gtk-3.0 gir1.2-webkit2-4.1"; cmd="sudo apt-get install -y $pkgs"
+    elif command -v pacman  >/dev/null; then pkgs="python-gobject webkit2gtk-4.1";               cmd="sudo pacman -S --needed --noconfirm $pkgs"
+    elif command -v dnf     >/dev/null; then pkgs="python3-gobject webkit2gtk4.1";               cmd="sudo dnf install -y $pkgs"
+    elif command -v zypper  >/dev/null; then pkgs="python3-gobject typelib-1_0-WebKit2-4_1";     cmd="sudo zypper install -y $pkgs"
+    else die "Satucord needs PyGObject + WebKitGTK (webkit2gtk 4.1). Install them with your package manager and rerun."
+    fi
+    say "Satucord needs WebKitGTK + PyGObject. Installing: $pkgs"
+    say "(you may be asked for your password)"
+    if [ -r /dev/tty ]; then $cmd </dev/tty || die "install failed; run manually: $cmd"
+    else die "run this first, then rerun the installer:  $cmd"; fi
+    # Ubuntu 20.04 and older only have webkit2 4.0
+    if ! have_webkit && command -v apt-get >/dev/null; then sudo apt-get install -y gir1.2-webkit2-4.0 </dev/tty || true; fi
+    have_webkit || die "WebKitGTK still not usable from python3 - check the packages above."
+fi
+
+say "Installing Satucord (server: $HOST)"
+mkdir -p "$APP" "$BIN" "$(dirname "$DESKTOP")"
+curl -fsSL -o "$APP/satucord.py.new" "$SRC/satucord.py"
+curl -fsSL -o "$APP/satucord.png" "$SRC/satucord.png" || true
+python3 -c "import ast,sys; ast.parse(open(sys.argv[1]).read())" "$APP/satucord.py.new" || die "downloaded app looks broken"
+mv "$APP/satucord.py.new" "$APP/satucord.py"
 
 cat > "$BIN/satucord" <<EOF
-#!/usr/bin/env bash
-# Satucord launcher (wine). Extra args go to the app.
-export WINEPREFIX="$PREFIX" WINEDEBUG=-all
-cd "$ROOT/app-$VERSION"
-exec wine ./Discord.exe --no-sandbox --disable-features=RendererCodeIntegrity --disable-gpu-sandbox "\$@"
+#!/bin/sh
+# Satucord launcher. SATUCORD_SOFTWARE=1 for software rendering, SATUCORD_DEVTOOLS=1 for the inspector.
+export SATUCORD_HOST="\${SATUCORD_HOST:-$HOST}"
+exec python3 "$APP/satucord.py" "\$@"
 EOF
 chmod +x "$BIN/satucord"
 
@@ -85,13 +71,14 @@ cat > "$DESKTOP" <<EOF
 [Desktop Entry]
 Type=Application
 Name=Satucord
-Comment=Satucord desktop app
+Comment=Satucord chat (2021 revival)
 Exec=$BIN/satucord
-Icon=$DATA/satucord.png
+Icon=$APP/satucord.png
 Terminal=false
-Categories=Network;InstantMessaging;
-StartupWMClass=discord.exe
+Categories=Network;InstantMessaging;Chat;
+StartupWMClass=satucord
 EOF
+command -v update-desktop-database >/dev/null && update-desktop-database "$(dirname "$DESKTOP")" 2>/dev/null || true
 
-say "Installed. Run 'satucord' or find Satucord in your app menu."
+say "Installed. Open Satucord from your app menu, or run 'satucord'."
 case ":$PATH:" in *":$BIN:"*) ;; *) say "(add $BIN to your PATH to run 'satucord' from a terminal)";; esac

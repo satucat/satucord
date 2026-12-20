@@ -1,11 +1,11 @@
 {
-  description = "Satucord desktop client (2021 desktop app through wine) + server bits";
+  description = "Satucord Linux client (WebKitGTK webview) + server bits";
 
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
 
   outputs = { self, nixpkgs }:
     let
-      systems = [ "x86_64-linux" ];
+      systems = [ "x86_64-linux" "aarch64-linux" ];
       forAll = f: nixpkgs.lib.genAttrs systems (s: f nixpkgs.legacyPackages.${s});
     in {
       packages = forAll (pkgs: rec {

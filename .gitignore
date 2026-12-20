@@ -11,3 +11,4 @@ desktop/windows/*.exe
 desktop/windows/obj_setup.cs
 dist/
 __pycache__/
+android/out/

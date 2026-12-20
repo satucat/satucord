@@ -3,7 +3,7 @@
   uses it up, then forwards the signup to Spacebar (refunds the use if Spacebar refuses).
 - /keys: key manager page; /keys/api/*: list/create/delete, only for ADMIN_IDS
   (checked by asking Spacebar who the caller's token belongs to)."""
-import http.client, http.server, json, os, secrets, socketserver, threading, time
+import http.client, http.server, json, os, re, secrets, socketserver, threading, time
 
 UPSTREAM = ("spacebar", 3001)
 DB = "/data/keys.json"
@@ -23,6 +23,10 @@ def save(d):
     tmp = DB + ".tmp"
     json.dump(d, open(tmp, "w"), indent=2)
     os.replace(tmp, DB)
+
+
+MSG_PATH = re.compile(r"^/api(/v\d+)?(/channels/\d+/messages)$")
+NUM_REF = re.compile(rb'("(?:guild_id|channel_id|message_id)"\s*:\s*)(\d{15,20})(?=\s*[,}])')
 
 
 def upstream(method, path, body=None, headers=None):
@@ -86,6 +90,8 @@ class H(http.server.BaseHTTPRequestHandler):
         raw = self.body()
         if p.endswith("/auth/register"):
             return self.register(raw)
+        if MSG_PATH.match(p):
+            return self.message(p, raw)
         if p.startswith("/keys/api/"):
             u = self.admin()
             if not u:
@@ -112,6 +118,35 @@ class H(http.server.BaseHTTPRequestHandler):
                     save(d)
                     return self.reply(200, {"ok": True})
         self.reply(404, {"message": "Not found"})
+
+    def message(self, path, raw):
+        """POST /channels/ID/messages pass-through. The 2021 Android app sends message_reference ids
+        as JSON numbers; Spacebar compares them to its string ids with !== and rejects every reply
+        ("You can only reference messages from this guild"). Turn them into strings."""
+        ct = self.headers.get("Content-Type", "")
+        if ct.startswith("application/json"):
+            try:
+                j = json.loads(raw)
+                ref = j.get("message_reference")
+                if isinstance(ref, dict):
+                    for k in ("guild_id", "channel_id", "message_id"):
+                        if isinstance(ref.get(k), int):
+                            ref[k] = str(ref[k])
+                raw = json.dumps(j).encode()
+            except ValueError:
+                pass
+        else:  # multipart upload: same fix inside payload_json
+            raw = NUM_REF.sub(rb'\1"\2"', raw)
+        fwd = {"Content-Type": ct} if ct else {}
+        for h in ("Authorization", "X-Forwarded-For", "User-Agent", "X-Super-Properties", "X-Fingerprint",
+                  "Accept-Language", "X-Discord-Locale", "X-Debug-Options"):
+            if self.headers.get(h):
+                fwd[h] = self.headers[h]
+        try:
+            st, rct, b = upstream("POST", "/api/v9" + MSG_PATH.match(path).group(2), raw, fwd)
+        except Exception as e:
+            st, rct, b = 502, "application/json", json.dumps({"message": str(e)}).encode()
+        self.reply(st, b, rct)
 
     def register(self, raw):
         try:
