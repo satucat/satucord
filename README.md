@@ -1,6 +1,6 @@
 # Satucord
 
-A self-hosted 2021-era chat client revival: a [Spacebar](https://github.com/spacebarchat/server)
+A self-hosted (completely clauded) 2021-era chat client revival: a [Spacebar](https://github.com/spacebarchat/server)
 backend serving the archived July 2021 web client, a real 2021 desktop app, and an Android
 build via a fork of Aliucord Manager.
 
