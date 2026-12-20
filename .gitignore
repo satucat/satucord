@@ -1,0 +1,13 @@
+# Discord's files (fetched by fetch-client.py / build-host.py) and runtime state
+server/client/
+server/data/
+server/db/
+server/*.env
+server/.env
+!server/*.env.example
+!server/.env.example
+desktop/build/out/
+desktop/windows/*.exe
+desktop/windows/obj_setup.cs
+dist/
+__pycache__/

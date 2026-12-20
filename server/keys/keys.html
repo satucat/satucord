@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Invite keys</title>
+<link rel="icon" href="/assets/847541504914fd33810e70a0ea73177e.ico">
+<style>
+@font-face { font-family: Whitney; font-weight: 400; src: url(/assets/e8acd7d9bf6207f99350ca9f9e23b168.woff) format("woff"); }
+@font-face { font-family: Whitney; font-weight: 500; src: url(/assets/3bdef1251a424500c1b3a78dea9b7e57.woff) format("woff"); }
+:root { --bg: #36393f; --panel: #2f3136; --deep: #202225; --text: #dcddde; --muted: #b9bbbe; --faint: #72767d; --brand: #5865f2; --red: #ed4245; --green: #3ba55d; }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 400 16px/1.375 Whitney, "Helvetica Neue", Helvetica, Arial, sans-serif; }
+main { max-width: 760px; margin: 0 auto; padding: 48px 20px; }
+h1 { margin: 0 0 4px; font-size: 24px; font-weight: 500; color: #fff; }
+.sub { margin: 0 0 28px; color: var(--muted); font-size: 15px; }
+.card { background: var(--panel); border-radius: 8px; padding: 20px; margin-bottom: 20px; }
+label { display: block; margin-bottom: 8px; color: var(--muted); font-size: 12px; font-weight: 500; text-transform: uppercase; letter-spacing: .02em; }
+.row { display: flex; gap: 12px; align-items: flex-end; flex-wrap: wrap; }
+.field { flex: 1; min-width: 120px; }
+.field.small { flex: 0 0 110px; min-width: 0; }
+input { width: 100%; height: 40px; padding: 0 10px; border: 1px solid var(--deep); border-radius: 3px; background: #303339; color: var(--text); font: inherit; outline: none; }
+input:focus { border-color: var(--brand); }
+button { height: 40px; padding: 0 16px; border: 0; border-radius: 3px; background: var(--brand); color: #fff; font: 500 14px Whitney, sans-serif; cursor: pointer; }
+button:hover { background: #4752c4; }
+button.ghost { height: 32px; padding: 0 12px; background: transparent; color: var(--muted); border: 1px solid #4f545c; }
+button.ghost:hover { color: #fff; border-color: #72767d; background: transparent; }
+button.danger:hover { color: var(--red); border-color: var(--red); }
+table { width: 100%; border-collapse: collapse; font-size: 14px; }
+th { text-align: left; padding: 0 8px 8px; color: var(--muted); font-size: 12px; font-weight: 500; text-transform: uppercase; }
+td { padding: 10px 8px; border-top: 1px solid #3f4248; vertical-align: top; }
+td.key { font-family: Consolas, "Andale Mono", monospace; color: #fff; white-space: nowrap; }
+td.num { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.full { color: var(--faint); }
+.who { color: var(--faint); font-size: 13px; }
+.actions { white-space: nowrap; text-align: right; }
+.msg { padding: 14px 16px; border-radius: 8px; background: var(--panel); color: var(--muted); }
+.msg a { color: #00b0f4; }
+.new { margin-top: 14px; color: var(--green); font-size: 14px; }
+.empty { color: var(--faint); padding: 8px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Invite keys</h1>
+  <p class="sub">People need one of these to sign up. Send them the link, or the key on its own.</p>
+  <div id="app"><div class="msg">Loading…</div></div>
+</main>
+<script>
+const app = document.getElementById('app');
+let token = null;
+try { token = JSON.parse(localStorage.getItem('token')); } catch (e) {}
+
+async function api(path, body) {
+  const r = await fetch('/keys/api/' + path, {
+    method: body ? 'POST' : 'GET',
+    headers: Object.assign({ Authorization: token || '' }, body ? { 'Content-Type': 'application/json' } : {}),
+    body: body ? JSON.stringify(body) : undefined
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.message || ('Error ' + r.status));
+  return j;
+}
+
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const link = k => location.origin + '/register?key=' + k;
+
+function copy(text, btn) {
+  navigator.clipboard.writeText(text).then(() => { const t = btn.textContent; btn.textContent = 'Copied'; setTimeout(() => btn.textContent = t, 1200); });
+}
+
+let justMade = [];
+async function render() {
+  let data;
+  try { data = await api('list'); }
+  catch (e) {
+    app.innerHTML = token
+      ? '<div class="msg">' + esc(e.message) + '</div>'
+      : '<div class="msg">Log in first, then come back here. <a href="/login">Log in</a></div>';
+    return;
+  }
+  const keys = Object.entries(data.keys).sort((a, b) => b[1].created - a[1].created);
+  app.innerHTML = `
+    <div class="card">
+      <form id="make" class="row">
+        <div class="field"><label for="note">Note</label><input id="note" maxlength="100" placeholder="Who it's for"></div>
+        <div class="field small"><label for="uses">Uses</label><input id="uses" type="number" min="1" max="1000" value="1"></div>
+        <div class="field small"><label for="count">How many</label><input id="count" type="number" min="1" max="50" value="1"></div>
+        <button type="submit">Make keys</button>
+      </form>
+      ${justMade.length ? '<div class="new">Made ' + justMade.map(esc).join(', ') + '</div>' : ''}
+    </div>
+    <div class="card">
+      ${keys.length ? `<table>
+        <thead><tr><th>Key</th><th>Uses</th><th>Note</th><th></th></tr></thead>
+        <tbody>${keys.map(([k, v]) => `
+          <tr class="${v.used_by.length >= v.max_uses ? 'full' : ''}">
+            <td class="key">${esc(k)}</td>
+            <td class="num">${v.used_by.length} / ${v.max_uses}</td>
+            <td>${esc(v.note || '')}${v.used_by.length ? '<div class="who">Used by ' + v.used_by.map(u => esc(u.username)).join(', ') + '</div>' : ''}</td>
+            <td class="actions">
+              <button class="ghost" data-copy="${esc(link(k))}">Copy link</button>
+              <button class="ghost danger" data-del="${esc(k)}">Delete</button>
+            </td>
+          </tr>`).join('')}</tbody></table>` : '<div class="empty">No keys yet.</div>'}
+    </div>`;
+  document.getElementById('make').onsubmit = async ev => {
+    ev.preventDefault();
+    const r = await api('create', { note: note.value, max_uses: +uses.value, count: +count.value });
+    justMade = r.created; render();
+  };
+  app.querySelectorAll('[data-copy]').forEach(b => b.onclick = () => copy(b.dataset.copy, b));
+  app.querySelectorAll('[data-del]').forEach(b => b.onclick = async () => {
+    if (!confirm('Delete ' + b.dataset.del + '? Nobody can sign up with it after this.')) return;
+    await api('delete', { key: b.dataset.del }); justMade = []; render();
+  });
+}
+render();
+</script>
+</body>
+</html>

@@ -1,0 +1,57 @@
+# Satucord: Spacebar backend + archived mid-2021 web client (see README).
+# nginx listens on 127.0.0.1:3012; put a tunnel / HTTPS reverse proxy in front.
+name: satucord
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    env_file: db.env
+    volumes:
+      - ./db:/var/lib/postgresql/data
+    mem_limit: 256m
+
+  spacebar:
+    image: ghcr.io/spacebarchat/server:latest
+    restart: unless-stopped
+    depends_on: [db]
+    env_file: spacebar.env
+    environment:
+      PORT: "3001"
+      CONFIG_PATH: /data/config.json
+      STORAGE_PROVIDER: file
+      STORAGE_LOCATION: /data/files
+    volumes:
+      - ./data:/data
+    mem_limit: 1536m
+    cpus: 2.0
+
+  # measures uploaded videos (Spacebar only measures images); cdn.endpointPrivate points here
+  vidprobe:
+    build: ./vidprobe
+    restart: unless-stopped
+    volumes:
+      - ./data/files:/files:ro
+      - ./data/thumbs:/cache
+    mem_limit: 128m
+
+  # invite keys for signups + /keys manager page
+  keys:
+    build: ./keys
+    restart: unless-stopped
+    environment:
+      ADMIN_IDS: "${ADMIN_IDS:-}"   # your user id(s), comma separated: who may open /keys
+    volumes:
+      - ./data/keys:/data
+    mem_limit: 64m
+
+  web:
+    image: nginx:alpine
+    restart: unless-stopped
+    depends_on: [spacebar]
+    volumes:
+      - ./client:/client:ro
+      - ./data/files:/files:ro
+      - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    ports:
+      - "127.0.0.1:3012:3012"
+    mem_limit: 64m
