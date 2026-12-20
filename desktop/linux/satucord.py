@@ -53,9 +53,22 @@ def open_external(uri):
         print("satucord: couldn't open", uri, e.message, file=sys.stderr)
 
 
+def make_context():
+    """A WebContext that keeps logins in DATA. Newer WebKitGTK builds (e.g. Arch) can't construct
+    WebsiteDataManager from keyword arguments through PyGObject, so fall back step by step; the last
+    resort is the default context, which stores data under ~/.local/share/<prgname>."""
+    try:
+        dm = WebKit2.WebsiteDataManager(base_data_directory=DATA, base_cache_directory=CACHE)
+        return WebKit2.WebContext.new_with_website_data_manager(dm)
+    except Exception as e:
+        print("satucord: custom data dir unavailable (%s), using the default one" % e, file=sys.stderr)
+    return WebKit2.WebContext.get_default()
+
+
 class Satucord(Gtk.Window):
     def __init__(self):
-        super().__init__(title="Satucord")
+        super().__init__()
+        self.set_title("Satucord")
         os.makedirs(DATA, exist_ok=True)
         os.makedirs(CACHE, exist_ok=True)
         if ICON:
@@ -65,14 +78,16 @@ class Satucord(Gtk.Window):
         if st.get("max"):
             self.maximize()
 
-        dm = WebKit2.WebsiteDataManager(base_data_directory=DATA, base_cache_directory=CACHE)
-        ctx = WebKit2.WebContext.new_with_website_data_manager(dm)
-        ctx.get_cookie_manager().set_persistent_storage(
-            os.path.join(DATA, "cookies.sqlite"), WebKit2.CookiePersistentStorage.SQLITE)
+        ctx = make_context()
+        try:
+            ctx.get_cookie_manager().set_persistent_storage(
+                os.path.join(DATA, "cookies.sqlite"), WebKit2.CookiePersistentStorage.SQLITE)
+        except Exception as e:
+            print("satucord: cookie storage:", e, file=sys.stderr)
         ctx.set_spell_checking_enabled(True)
         ctx.connect("download-started", self.on_download)
 
-        s = WebKit2.Settings()
+        s = WebKit2.Settings.new()
         s.set_user_agent(UA)
         for prop, val in (("enable-developer-extras", bool(os.environ.get("SATUCORD_DEVTOOLS"))),
                           ("enable-webgl", True), ("enable-smooth-scrolling", True),
@@ -85,7 +100,8 @@ class Satucord(Gtk.Window):
         if os.environ.get("SATUCORD_SOFTWARE"):
             s.set_hardware_acceleration_policy(WebKit2.HardwareAccelerationPolicy.NEVER)
 
-        self.view = WebKit2.WebView(web_context=ctx, settings=s)
+        self.view = WebKit2.WebView.new_with_context(ctx)
+        self.view.set_settings(s)
         self.view.connect("decide-policy", self.on_policy)
         self.view.connect("permission-request", self.on_permission)
         self.view.connect("web-process-terminated", lambda v, r: v.reload())
